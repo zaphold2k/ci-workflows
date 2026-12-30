@@ -167,6 +167,18 @@ export function hasOverrideLabel(labels) {
 }
 
 /**
+ * The pull request whose merge produced exactly this commit. A commit that merely belongs to a
+ * merged pull request doesn't count: its label accepted a different state of the target branch.
+ */
+export function findMergedPullRequest(pullRequests, { sha, baseBranch }) {
+  return (
+    pullRequests.find(
+      (pr) => pr.merged_at && pr.merge_commit_sha === sha && pr.base.ref === baseBranch,
+    ) ?? null
+  );
+}
+
+/**
  * Whether the run should actually fail, folding in override and dry-run.
  */
 export function decide(comparison, { overridden = false, dryRun = false } = {}) {
@@ -221,6 +233,17 @@ function fetchBaseline({ repo, workflowFile, branch }) {
   } catch (error) {
     console.warn(`Could not recover a baseline for ${branch}: ${error.message}`);
     return null;
+  }
+}
+
+/** Labels of the pull request merged as `sha`, read live because a push event doesn't carry them. */
+function fetchMergedLabels({ repo, sha, baseBranch }) {
+  try {
+    const pullRequests = JSON.parse(sh("gh", ["api", `repos/${repo}/commits/${sha}/pulls`]));
+    return findMergedPullRequest(pullRequests, { sha, baseBranch })?.labels ?? [];
+  } catch (error) {
+    console.warn(`Could not read the pull request merged as ${sha}: ${error.message}`);
+    return [];
   }
 }
 
@@ -296,7 +319,8 @@ async function main() {
     args.workflow ?? process.env.GITHUB_WORKFLOW_REF?.split("@")[0]?.split("/").pop();
   const eventName = args.event ?? process.env.GITHUB_EVENT_NAME;
   const prNumber = args["pr-number"] ?? "";
-  const labels = args.labels ? args.labels.split(",").filter(Boolean) : [];
+  const eventLabels = args.labels ? args.labels.split(",").filter(Boolean) : [];
+  const sha = args.sha ?? process.env.GITHUB_SHA;
 
   const baselineBranch = resolveBaselineBranch({
     eventName,
@@ -310,6 +334,10 @@ async function main() {
 
   const baseline = fetchBaseline({ repo, workflowFile, branch: baselineBranch });
   const comparison = compareMetrics(current, baseline, { tolerance, floor });
+  const labels =
+    comparison.wouldBlock && eventName !== "pull_request"
+      ? fetchMergedLabels({ repo, sha, baseBranch: baselineBranch })
+      : eventLabels;
   const overridden = comparison.wouldBlock && hasOverrideLabel(labels);
 
   writeSummary(

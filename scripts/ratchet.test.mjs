@@ -1,10 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   resolveBaselineBranch,
   compareMetrics,
   formatSummaryTable,
   formatPrComment,
+  findMergedPullRequest,
   hasOverrideLabel,
   decide,
   findExistingComment,
@@ -173,6 +179,34 @@ test("decide blocks only when there is a regression, no override, and not a dry 
   assert.equal(decide(clean), false);
 });
 
+const mergedPullRequest = (overrides = {}) => ({
+  merged_at: "2026-01-01T00:00:00Z",
+  merge_commit_sha: "abc",
+  base: { ref: "main" },
+  labels: [{ name: OVERRIDE_LABEL }],
+  ...overrides,
+});
+
+test("findMergedPullRequest finds the pull request whose merge is the commit", () => {
+  const other = mergedPullRequest({ merge_commit_sha: "def", labels: [] });
+  const found = findMergedPullRequest([other, mergedPullRequest()], {
+    sha: "abc",
+    baseBranch: "main",
+  });
+  assert.equal(hasOverrideLabel(found.labels), true);
+});
+
+test("findMergedPullRequest ignores unmerged, unrelated and other-branch pull requests", () => {
+  for (const pullRequest of [
+    mergedPullRequest({ merged_at: null }),
+    mergedPullRequest({ merge_commit_sha: "def" }),
+    mergedPullRequest({ base: { ref: "develop" } }),
+  ]) {
+    assert.equal(findMergedPullRequest([pullRequest], { sha: "abc", baseBranch: "main" }), null);
+  }
+  assert.equal(findMergedPullRequest([], { sha: "abc", baseBranch: "main" }), null);
+});
+
 /* --------------------------------------------------------------- reports */
 
 test("formatPrComment carries the identity marker so the run can find its own comment", () => {
@@ -200,4 +234,65 @@ test("findExistingComment returns null on the first run of a pull request", () =
 test("formatSummaryTable notes when there is no baseline yet", () => {
   const text = formatSummaryTable(compareMetrics(metrics(), null));
   assert.match(text, /No baseline available/);
+});
+
+/* ------------------------------------------------------------------- CLI -- */
+
+/** Runs the script against a `gh` stand-in that serves a 104-test baseline and the given pull requests. */
+function runRatchet({ pullRequests, event = "push" }) {
+  const directory = mkdtempSync(join(tmpdir(), "ratchet-"));
+  const baseline = JSON.stringify(metrics({ tests_passed: 104 }));
+  writeFileSync(join(directory, "metrics.json"), JSON.stringify(metrics({ tests_passed: 84 })));
+  writeFileSync(
+    join(directory, "gh"),
+    `#!/bin/sh
+case "$1 $2" in
+  "run list") echo '[{"databaseId": 1}]' ;;
+  "run download") mkdir -p .ci/baseline && echo '${baseline}' > .ci/baseline/metrics.json ;;
+  "api repos/o/r/commits/abc/pulls") echo '${pullRequests}' ;;
+  *) exit 1 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  try {
+    return spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL("./ratchet.mjs", import.meta.url)),
+        ...["--metrics", "metrics.json", "--repo", "o/r", "--workflow", "ci.yml"],
+        ...["--event", event, "--base-ref", "main", "--branch", "main", "--sha", "abc"],
+      ],
+      {
+        cwd: directory,
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, GITHUB_STEP_SUMMARY: "" },
+      },
+    );
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
+}
+
+test("a push honors the label of the pull request it merges", () => {
+  const run = runRatchet({ pullRequests: JSON.stringify([mergedPullRequest()]) });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /accepted via override label/);
+});
+
+test("a push blocks without the label, and when the pull request can't be read", () => {
+  const unlabeled = JSON.stringify([mergedPullRequest({ labels: [] })]);
+  for (const pullRequests of [unlabeled, "[]", "not json"]) {
+    const run = runRatchet({ pullRequests });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /tests_passed dropped from 104 to 84/);
+  }
+});
+
+test("a pull request relies on its own event's labels only", () => {
+  const run = runRatchet({
+    pullRequests: JSON.stringify([mergedPullRequest()]),
+    event: "pull_request",
+  });
+  assert.equal(run.status, 1);
 });
