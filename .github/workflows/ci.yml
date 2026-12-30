@@ -326,6 +326,7 @@ jobs:
             --event "${{ github.event_name }}" \
             --pr-number "${{ github.event.pull_request.number }}" \
             --base-ref "${{ github.event.pull_request.base.ref }}" \
+            --sha "${{ github.sha }}" \
             --branch "${{ github.ref_name }}" \
             --branch-model "${{ inputs.branch_model }}" \
             --main-branch "${{ inputs.main_branch }}" \

@@ -69,6 +69,11 @@ in that PR's history — a human decision, not a configuration value. An agent
 that hits a block should fix the cause or explain in the PR why the
 regression is warranted; it should never apply the label itself.
 
+The label also covers the run of the merge commit itself, on the target
+branch or on a tag pointing at it: the ratchet looks up the pull request
+merged as that exact commit and honors its label. Once that run succeeds, its
+metrics become the new baseline. Any later commit is compared as usual.
+
 ## No permission to comment
 
 If the pipeline can't write a comment on the pull request — most commonly
