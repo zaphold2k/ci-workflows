@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.0.2](https://github.com/zaphold2k/ci-workflows/compare/v2.0.1...v2.0.2) (2026-12-30)
+
+
+### Correcciones
+
+* honor the ratchet override on the merge commit of its pull request ([3085b04](https://github.com/zaphold2k/ci-workflows/commit/3085b041abd44f38cd3e70fa2cee57fd03c4447a))
+* honor the ratchet override on the merge commit of its pull request ([54e4a88](https://github.com/zaphold2k/ci-workflows/commit/54e4a8828f51ffdb76be20efefe5474676472fd5))
+
 ## [2.0.1](https://github.com/zaphold2k/ci-workflows/compare/v2.0.0...v2.0.1) (2026-09-20)
 
 
